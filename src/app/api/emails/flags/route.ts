@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { connectAndAuthenticate, addFlags, removeFlags } from '@/lib/imap';
+import { connectClient, addFlags, removeFlags } from '@/lib/imap';
 import { getSession } from '@/lib/session';
 
 export async function POST(request: Request) {
@@ -30,7 +30,7 @@ export async function POST(request: Request) {
       );
     }
 
-    client = await connectAndAuthenticate(session.email, session.password, session.imapServer || undefined);
+    client = await connectClient(session.email, session.password, session.imapServer || undefined);
 
     let success = false;
 
@@ -70,11 +70,7 @@ export async function POST(request: Request) {
     );
   } finally {
     if (client) {
-      try {
-        await client.logout();
-      } catch {
-        // Ignore logout errors
-      }
+      try { await client.logout(); } catch { /* ignore */ }
     }
   }
 }

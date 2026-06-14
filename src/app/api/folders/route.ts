@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { connectAndAuthenticate, listFolders } from '@/lib/imap';
+import { connectClient, listFolders } from '@/lib/imap';
 import { getSession } from '@/lib/session';
 
 export async function GET() {
@@ -15,7 +15,7 @@ export async function GET() {
       );
     }
 
-    client = await connectAndAuthenticate(session.email, session.password, session.imapServer || undefined);
+    client = await connectClient(session.email, session.password, session.imapServer || undefined);
     const folders = await listFolders(client);
 
     return NextResponse.json({
@@ -30,11 +30,7 @@ export async function GET() {
     );
   } finally {
     if (client) {
-      try {
-        await client.logout();
-      } catch {
-        // Ignore logout errors
-      }
+      try { await client.logout(); } catch { /* ignore */ }
     }
   }
 }

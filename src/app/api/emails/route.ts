@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { connectAndAuthenticate, fetchEmails } from '@/lib/imap';
+import { connectClient, fetchEmails } from '@/lib/imap';
 import { getSession } from '@/lib/session';
 
 export async function GET(request: Request) {
@@ -25,7 +25,7 @@ export async function GET(request: Request) {
     // Apply allowedFrom filter if set in session
     const effectiveFrom = session.allowedFrom || from;
 
-    client = await connectAndAuthenticate(session.email, session.password, session.imapServer || undefined);
+    client = await connectClient(session.email, session.password, session.imapServer || undefined);
     const result = await fetchEmails(client, folder, {
       page,
       limit,
@@ -48,11 +48,7 @@ export async function GET(request: Request) {
     );
   } finally {
     if (client) {
-      try {
-        await client.logout();
-      } catch {
-        // Ignore logout errors
-      }
+      try { await client.logout(); } catch { /* ignore */ }
     }
   }
 }

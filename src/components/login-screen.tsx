@@ -1,15 +1,25 @@
 "use client";
 
-import { useState } from "react";
-import { motion } from "framer-motion";
-import { Eye, EyeOff, Lock, Mail, FolderOpen, Server, Filter, Shield } from "lucide-react";
+import { useState, useCallback } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { Eye, EyeOff, Lock, Mail, FolderOpen, Server, Filter, Shield, ChevronDown, ChevronUp, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardDescription } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
+import { Badge } from "@/components/ui/badge";
 import { useEmailStore } from "@/store/email-store";
+import type { LoginResponse } from "@/lib/types";
 import { toast } from "sonner";
+
+// Quick-select popular providers
+const POPULAR_PROVIDERS = [
+  { name: "Gmail", domain: "gmail.com", hint: "Requires App Password" },
+  { name: "Outlook", domain: "outlook.com", hint: "Regular password" },
+  { name: "Yahoo", domain: "yahoo.com", hint: "Requires App Password" },
+  { name: "iCloud", domain: "icloud.com", hint: "Requires App Password" },
+];
 
 export function LoginScreen() {
   const [email, setEmail] = useState("");
@@ -20,17 +30,38 @@ export function LoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
 
   const setLoggedIn = useEmailStore((s) => s.setLoggedIn);
   const storeSetAllowedFrom = useEmailStore((s) => s.setAllowedFrom);
   const storeSetImapServer = useEmailStore((s) => s.setImapServer);
   const storeSetFolder = useEmailStore((s) => s.setSelectedFolder);
 
+  // Detect provider from email
+  const detectedProvider = useCallback(() => {
+    const domain = email.split("@")[1]?.toLowerCase();
+    if (!domain) return null;
+    if (["gmail.com", "googlemail.com"].includes(domain)) return { name: "Gmail", auto: true };
+    if (["hotmail.com", "outlook.com", "live.com", "msn.com"].includes(domain)) return { name: "Outlook", auto: true };
+    if (domain.includes("yahoo")) return { name: "Yahoo", auto: true };
+    if (["icloud.com", "me.com", "mac.com"].includes(domain)) return { name: "iCloud", auto: true };
+    if (domain) return { name: domain, auto: false };
+    return null;
+  }, [email]);
+
+  const provider = detectedProvider();
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMessage("");
 
     if (!email.trim() || !password.trim()) {
-      toast.error("Please enter your email and password");
+      setErrorMessage("Please enter your email and password");
+      return;
+    }
+
+    if (!email.includes("@")) {
+      setErrorMessage("Please enter a valid email address");
       return;
     }
 
@@ -49,21 +80,32 @@ export function LoginScreen() {
         }),
       });
 
-      const data = await res.json();
+      const data: LoginResponse = await res.json();
 
       if (data.ok) {
         setLoggedIn(email.trim());
         storeSetAllowedFrom(allowedFrom.trim());
         storeSetImapServer(imapServer.trim());
         storeSetFolder(folder.trim() || "INBOX");
-        toast.success("Connected successfully");
+
+        const serverMsg = data.server ? ` (via ${data.server})` : "";
+        toast.success(`Connected successfully${serverMsg}`);
       } else {
-        toast.error(data.error || "Authentication failed");
+        setErrorMessage(data.error || data.message || "Authentication failed");
       }
     } catch {
-      toast.error("Connection error. Please check your network.");
+      setErrorMessage("Connection error. Please check your network.");
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleProviderClick = (domain: string) => {
+    const currentLocal = email.split("@")[0];
+    if (currentLocal) {
+      setEmail(`${currentLocal}@${domain}`);
+    } else {
+      setEmail(`@${domain}`);
     }
   };
 
@@ -97,7 +139,7 @@ export function LoginScreen() {
         <Card className="border-border/50 bg-card/80 backdrop-blur-sm">
           <CardHeader className="pb-4">
             <CardDescription className="text-center text-sm">
-              Sign in with your email credentials to connect to your IMAP server
+              Sign in with your email credentials to connect to any IMAP server
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -114,12 +156,31 @@ export function LoginScreen() {
                     type="email"
                     placeholder="you@example.com"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => { setEmail(e.target.value); setErrorMessage(""); }}
                     className="pl-9"
                     autoComplete="email"
                     required
                   />
                 </div>
+                {/* Provider detection badge */}
+                <AnimatePresence>
+                  {provider && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -5 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -5 }}
+                      className="flex items-center gap-2"
+                    >
+                      <Badge
+                        variant={provider.auto ? "default" : "outline"}
+                        className="text-[10px] h-5"
+                      >
+                        <Zap className="h-2.5 w-2.5 mr-1" />
+                        {provider.auto ? `${provider.name} - Auto-detected` : provider.name}
+                      </Badge>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
               </div>
 
               {/* Password */}
@@ -134,7 +195,7 @@ export function LoginScreen() {
                     type={showPassword ? "text" : "password"}
                     placeholder="Enter your password"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => { setPassword(e.target.value); setErrorMessage(""); }}
                     className="pl-9 pr-9"
                     autoComplete="current-password"
                     required
@@ -178,62 +239,79 @@ export function LoginScreen() {
                 onClick={() => setShowAdvanced(!showAdvanced)}
                 className="text-sm text-muted-foreground hover:text-foreground transition-colors flex items-center gap-1"
               >
+                {showAdvanced ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                 {showAdvanced ? "Hide" : "Show"} advanced settings
               </button>
 
-              {showAdvanced && (
-                <motion.div
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: "auto" }}
-                  exit={{ opacity: 0, height: 0 }}
-                  transition={{ duration: 0.2 }}
-                  className="space-y-4"
-                >
-                  <Separator />
+              <AnimatePresence>
+                {showAdvanced && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: "auto" }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={{ duration: 0.2 }}
+                    className="space-y-4"
+                  >
+                    <Separator />
 
-                  {/* Allowed From Filter */}
-                  <div className="space-y-2">
-                    <Label htmlFor="allowedFrom" className="text-sm font-medium">
-                      Filter by Sender
-                    </Label>
-                    <div className="relative">
-                      <Filter className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                      <Input
-                        id="allowedFrom"
-                        type="text"
-                        placeholder="sender@example.com (optional)"
-                        value={allowedFrom}
-                        onChange={(e) => setAllowedFrom(e.target.value)}
-                        className="pl-9"
-                      />
+                    {/* Allowed From Filter */}
+                    <div className="space-y-2">
+                      <Label htmlFor="allowedFrom" className="text-sm font-medium">
+                        Filter by Sender
+                      </Label>
+                      <div className="relative">
+                        <Filter className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                        <Input
+                          id="allowedFrom"
+                          type="text"
+                          placeholder="sender@example.com (optional)"
+                          value={allowedFrom}
+                          onChange={(e) => setAllowedFrom(e.target.value)}
+                          className="pl-9"
+                        />
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Only show emails from this sender address
+                      </p>
                     </div>
-                    <p className="text-xs text-muted-foreground">
-                      Only show emails from this sender address
-                    </p>
-                  </div>
 
-                  {/* Custom IMAP Server */}
-                  <div className="space-y-2">
-                    <Label htmlFor="imapServer" className="text-sm font-medium">
-                      Custom IMAP Server
-                    </Label>
-                    <div className="relative">
-                      <Server className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                      <Input
-                        id="imapServer"
-                        type="text"
-                        placeholder="imap.example.com (optional)"
-                        value={imapServer}
-                        onChange={(e) => setImapServer(e.target.value)}
-                        className="pl-9"
-                      />
+                    {/* Custom IMAP Server */}
+                    <div className="space-y-2">
+                      <Label htmlFor="imapServer" className="text-sm font-medium">
+                        Custom IMAP Server
+                      </Label>
+                      <div className="relative">
+                        <Server className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                        <Input
+                          id="imapServer"
+                          type="text"
+                          placeholder="imap.example.com (optional)"
+                          value={imapServer}
+                          onChange={(e) => setImapServer(e.target.value)}
+                          className="pl-9"
+                        />
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Auto-detected from your email domain if not specified. Supports 60+ providers.
+                      </p>
                     </div>
-                    <p className="text-xs text-muted-foreground">
-                      Auto-detected from your email domain if not specified
-                    </p>
-                  </div>
-                </motion.div>
-              )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Error Message */}
+              <AnimatePresence>
+                {errorMessage && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -5 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -5 }}
+                    className="p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-sm text-destructive"
+                  >
+                    {errorMessage}
+                  </motion.div>
+                )}
+              </AnimatePresence>
 
               {/* Submit */}
               <Button
@@ -253,14 +331,31 @@ export function LoginScreen() {
               </Button>
             </form>
 
+            {/* Quick provider selection */}
+            <div className="mt-4">
+              <p className="text-xs text-muted-foreground mb-2">Quick setup:</p>
+              <div className="flex flex-wrap gap-1.5">
+                {POPULAR_PROVIDERS.map((p) => (
+                  <button
+                    key={p.domain}
+                    type="button"
+                    onClick={() => handleProviderClick(p.domain)}
+                    className="px-2.5 py-1 rounded-md text-[11px] bg-muted/50 border border-border/50 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                  >
+                    {p.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {/* Tips */}
-            <div className="mt-6 p-3 rounded-lg bg-muted/50 border border-border/50">
+            <div className="mt-4 p-3 rounded-lg bg-muted/50 border border-border/50">
               <p className="text-xs text-muted-foreground leading-relaxed">
                 <span className="font-medium text-foreground/80">Tip:</span>{" "}
-                Gmail users must use an App Password instead of their regular
-                password. Create one at{" "}
-                <span className="text-primary/80">myaccount.google.com/apppasswords</span>.
-                Other email providers typically accept your normal password.
+                Gmail and Yahoo require an App Password instead of your regular
+                password. iCloud also requires a custom App Password. Outlook and most
+                hosting providers accept your normal password. The IMAP server
+                is auto-detected from your email domain for 60+ providers.
               </p>
             </div>
           </CardContent>

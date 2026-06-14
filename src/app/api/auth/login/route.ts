@@ -28,23 +28,34 @@ export async function POST(request: Request) {
       );
     }
 
-    // Try to connect and authenticate
-    let client;
+    // Try to connect and authenticate with auto-detection and fallback
+    let client: Awaited<ReturnType<typeof connectAndAuthenticate>> | null = null;
     try {
-      client = await connectAndAuthenticate(email, password, imapServer);
+      client = await connectAndAuthenticate(email, password, imapServer || undefined);
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : 'Authentication failed';
+
+      // Provide helpful error messages
+      let userMessage = message;
+      if (message.includes('AUTHENTICATE') || message.includes('LOGIN')) {
+        userMessage = 'Invalid email or password. If using Gmail, you need an App Password.';
+      } else if (message.includes('ECONNREFUSED') || message.includes('connect')) {
+        userMessage = `Could not reach IMAP server. Please check your email provider or specify a custom IMAP server. ${message}`;
+      } else if (message.includes('ENOTFOUND') || message.includes('getaddrinfo')) {
+        userMessage = `IMAP server not found for this domain. Please specify a custom IMAP server in advanced settings.`;
+      } else if (message.includes('timeout') || message.includes('ETIMEDOUT')) {
+        userMessage = 'Connection timed out. The IMAP server might be unreachable or blocking connections.';
+      } else if (message.includes('Could not connect')) {
+        userMessage = message;
+      }
+
       return NextResponse.json(
-        { ok: false, message },
+        { ok: false, message: userMessage },
         { status: 401 }
       );
     } finally {
       if (client) {
-        try {
-          await client.logout();
-        } catch {
-          // Ignore logout errors
-        }
+        try { await client.client.logout(); } catch { /* ignore */ }
       }
     }
 
@@ -58,7 +69,11 @@ export async function POST(request: Request) {
     session.isLoggedIn = true;
     await session.save();
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({
+      ok: true,
+      server: client!.info.server,
+      type: client!.info.type,
+    });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Internal server error';
     return NextResponse.json(

@@ -1,4 +1,5 @@
 import { ImapFlow, type FetchMessageObject, type ListResponse, type MessageStructureObject } from 'imapflow';
+import { resolve4 } from 'dns/promises';
 
 // ============================================================
 // Type Definitions
@@ -26,14 +27,206 @@ export interface EmailAttachment {
   filename: string;
   contentType: string;
   size: number;
+  partId: string;
 }
 
 export interface EmailDetail extends EmailSummary {
   to: string;
+  cc: string;
   html: string;
   text: string;
   attachments: EmailAttachment[];
 }
+
+export interface ConnectionInfo {
+  server: string;
+  type: string;
+  tried: string[];
+}
+
+// ============================================================
+// Known IMAP Server Configurations
+// ============================================================
+
+const KNOWN_IMAP_SERVERS: Record<string, { host: string; port?: number }> = {
+  // Google
+  'gmail.com': { host: 'imap.gmail.com' },
+  'googlemail.com': { host: 'imap.gmail.com' },
+  'google.com': { host: 'imap.gmail.com' },
+
+  // Microsoft
+  'hotmail.com': { host: 'outlook.office365.com' },
+  'outlook.com': { host: 'outlook.office365.com' },
+  'live.com': { host: 'outlook.office365.com' },
+  'msn.com': { host: 'outlook.office365.com' },
+  'office365.com': { host: 'outlook.office365.com' },
+
+  // Yahoo
+  'yahoo.com': { host: 'imap.mail.yahoo.com' },
+  'yahoo.co.uk': { host: 'imap.mail.yahoo.com' },
+  'yahoo.de': { host: 'imap.mail.yahoo.com' },
+  'yahoo.fr': { host: 'imap.mail.yahoo.com' },
+  'yahoo.it': { host: 'imap.mail.yahoo.com' },
+  'yahoo.es': { host: 'imap.mail.yahoo.com' },
+  'yahoo.co.jp': { host: 'imap.mail.yahoo.co.jp' },
+  'yahoo.in': { host: 'imap.mail.yahoo.com' },
+  'yahoobox.com': { host: 'imap.mail.yahoo.com' },
+
+  // Apple
+  'icloud.com': { host: 'imap.mail.me.com' },
+  'me.com': { host: 'imap.mail.me.com' },
+  'mac.com': { host: 'imap.mail.me.com' },
+
+  // AOL
+  'aol.com': { host: 'imap.aol.com' },
+  'aim.com': { host: 'imap.aol.com' },
+
+  // ProtonMail (Bridge required)
+  'protonmail.com': { host: '127.0.0.1', port: 1143 },
+  'proton.me': { host: '127.0.0.1', port: 1143 },
+  'pm.me': { host: '127.0.0.1', port: 1143 },
+
+  // Zoho
+  'zoho.com': { host: 'imap.zoho.com' },
+  'zoho.eu': { host: 'imap.zoho.eu' },
+  'zohomail.com': { host: 'imap.zoho.com' },
+
+  // Yandex
+  'yandex.com': { host: 'imap.yandex.com' },
+  'yandex.ru': { host: 'imap.yandex.ru' },
+  'yandex.ua': { host: 'imap.yandex.ua' },
+  'yandex.kz': { host: 'imap.yandex.com' },
+  'narod.ru': { host: 'imap.yandex.ru' },
+
+  // GMX
+  'gmx.com': { host: 'imap.gmx.com' },
+  'gmx.net': { host: 'imap.gmx.net' },
+  'gmx.de': { host: 'imap.gmx.de' },
+  'gmx.co.uk': { host: 'imap.gmx.co.uk' },
+  'gmx.fr': { host: 'imap.gmx.fr' },
+  'gmx.es': { host: 'imap.gmx.es' },
+
+  // Mail.com
+  'mail.com': { host: 'imap.mail.com' },
+  'email.com': { host: 'imap.mail.com' },
+  'post.com': { host: 'imap.mail.com' },
+  'europe.com': { host: 'imap.mail.com' },
+  'accountant.com': { host: 'imap.mail.com' },
+  'consultant.com': { host: 'imap.mail.com' },
+  'engineer.com': { host: 'imap.mail.com' },
+  'techie.com': { host: 'imap.mail.com' },
+
+  // Web.de
+  'web.de': { host: 'imap.web.de' },
+
+  // T-Online
+  't-online.de': { host: 'imap.t-online.de' },
+
+  // Fastmail
+  'fastmail.com': { host: 'imap.fastmail.com' },
+  'fastmail.fm': { host: 'imap.fastmail.com' },
+  'sent.com': { host: 'imap.fastmail.com' },
+  'eml.cc': { host: 'imap.fastmail.com' },
+
+  // Migadu
+  'migadu.com': { host: 'imap.migadu.com' },
+
+  // Runbox
+  'runbox.com': { host: 'imap.runbox.com' },
+
+  // KolabNow
+  'kolabnow.com': { host: 'imap.kolabnow.com' },
+
+  // Mail.ru
+  'mail.ru': { host: 'imap.mail.ru' },
+  'inbox.ru': { host: 'imap.mail.ru' },
+  'list.ru': { host: 'imap.mail.ru' },
+  'bk.ru': { host: 'imap.mail.ru' },
+
+  // Rambler
+  'rambler.ru': { host: 'imap.rambler.ru' },
+
+  // QQ
+  'qq.com': { host: 'imap.qq.com' },
+  'foxmail.com': { host: 'imap.qq.com' },
+
+  // 163/126
+  '163.com': { host: 'imap.163.com' },
+  '126.com': { host: 'imap.126.com' },
+  'yeah.net': { host: 'imap.yeah.net' },
+
+  // Sina
+  'sina.com': { host: 'imap.sina.com' },
+  'sina.cn': { host: 'imap.sina.com' },
+
+  // Naver
+  'naver.com': { host: 'imap.naver.com' },
+
+  // Daum/Kakao
+  'daum.net': { host: 'imap.daum.net' },
+  'hanmail.net': { host: 'imap.daum.net' },
+  'kakao.com': { host: 'imap.daum.net' },
+
+  // Nifty
+  'nifty.com': { host: 'imap.nifty.com' },
+
+  // Free.fr
+  'free.fr': { host: 'imap.free.fr' },
+
+  // Orange
+  'orange.fr': { host: 'imap.orange.fr' },
+  'wanadoo.fr': { host: 'imap.orange.fr' },
+
+  // SFR
+  'sfr.fr': { host: 'imap.sfr.fr' },
+  'neuf.fr': { host: 'imap.sfr.fr' },
+
+  // La Poste
+  'laposte.net': { host: 'imap.laposte.net' },
+
+  // Libero
+  'libero.it': { host: 'imap.libero.it' },
+  'iol.it': { host: 'imap.libero.it' },
+  'inwind.it': { host: 'imap.libero.it' },
+  'blu.it': { host: 'imap.libero.it' },
+
+  // Tin.it / Virgilio
+  'tin.it': { host: 'imap.tin.it' },
+  'virgilio.it': { host: 'imap.virgilio.it' },
+  'alice.it': { host: 'imap.virgilio.it' },
+
+  // Terra
+  'terra.com.br': { host: 'imap.terra.com.br' },
+  'terra.es': { host: 'imap.terra.es' },
+
+  // UOL
+  'uol.com.br': { host: 'imap.uol.com.br' },
+
+  // Bol
+  'bol.com.br': { host: 'imap.bol.com.br' },
+
+  // Onet
+  'onet.pl': { host: 'imap.poczta.onet.pl' },
+  'op.pl': { host: 'imap.poczta.onet.pl' },
+  'wp.pl': { host: 'imap.wp.pl' },
+  'o2.pl': { host: 'imap.o2.pl' },
+  'interia.pl': { host: 'imap.interia.pl' },
+  'gazeta.pl': { host: 'imap.gazeta.pl' },
+
+  // Seznam
+  'seznam.cz': { host: 'imap.seznam.cz' },
+  'email.cz': { host: 'imap.seznam.cz' },
+  'post.cz': { host: 'imap.seznam.cz' },
+
+  // Centrum
+  'centrum.cz': { host: 'imap.centrum.cz' },
+  'centrum.sk': { host: 'imap.centrum.sk' },
+
+  // Tutanota (no IMAP - will fail gracefully)
+  'tutanota.com': { host: 'mail.tutanota.com' },
+  'tutamail.com': { host: 'mail.tutanota.com' },
+  'tuta.io': { host: 'mail.tutanota.com' },
+};
 
 // ============================================================
 // MIME Decoding Utilities
@@ -68,17 +261,27 @@ function decodeMimeWord(word: string): string {
 }
 
 /**
- * Decode a buffer with fallback encodings
+ * Decode a buffer with fallback encodings (like Python version)
+ * Handles: unknown-8bit, x-unknown, empty charset
  */
 function decodeBuffer(buf: Buffer, suggestedCharset?: string): string {
-  const encodings = [suggestedCharset, 'utf-8', 'latin-1', 'cp1252'].filter(
+  // Normalize and filter bad charset names (matching Python's logic)
+  let normalizedCharset = (suggestedCharset || '').trim().toLowerCase();
+  if (['unknown-8bit', 'x-unknown', 'unknown', ''].includes(normalizedCharset)) {
+    normalizedCharset = '';
+  }
+
+  const encodings = [normalizedCharset, 'utf-8', 'latin-1', 'cp1252'].filter(
     (e): e is string => typeof e === 'string' && e.length > 0
   );
 
-  for (const enc of encodings) {
+  // Remove duplicates while preserving order
+  const uniqueEncodings = [...new Set(encodings)];
+
+  for (const enc of uniqueEncodings) {
     try {
       const decoded = buf.toString(enc as BufferEncoding);
-      // Check for replacement characters which indicate decoding failure
+      // cp1252 is our last resort, always accept it
       if (!decoded.includes('\ufffd') || enc === 'cp1252') {
         return decoded;
       }
@@ -86,16 +289,16 @@ function decodeBuffer(buf: Buffer, suggestedCharset?: string): string {
       continue;
     }
   }
-  return buf.toString('binary');
+  return buf.toString('latin-1');
 }
 
 /**
  * Decode MIME encoded words in a header value
+ * Handles multiple encoded words and mixed encoded/plain text
  */
 function decodeMimeHeader(header: string): string {
   if (!header) return '';
 
-  // Handle unknown-8bit content-transfer-encoding fallback
   let result = header;
 
   // Replace MIME encoded words
@@ -105,114 +308,170 @@ function decodeMimeHeader(header: string): string {
 }
 
 // ============================================================
-// IMAP Server Detection
+// IMAP Server Resolution (matching Python's auto-detect logic)
 // ============================================================
 
-const GMAIL_DOMAINS = new Set(['gmail.com', 'googlemail.com']);
-const OUTLOOK_DOMAINS = new Set(['hotmail.com', 'outlook.com', 'live.com', 'msn.com']);
+/**
+ * Get the domain from an email address
+ */
+function getDomain(email: string): string {
+  return email.split('@')[1]?.toLowerCase().trim() || '';
+}
 
 /**
- * Auto-detect IMAP server type from email domain
+ * Detect the IMAP type based on the email domain
  */
-export function detectImapType(email: string): 'gmail' | 'outlook' | 'hosting' | 'unknown' {
-  const domain = email.split('@')[1]?.toLowerCase();
+export function detectImapType(email: string): 'gmail' | 'outlook' | 'yahoo' | 'icloud' | 'known' | 'hosting' | 'unknown' {
+  const domain = getDomain(email);
   if (!domain) return 'unknown';
 
-  if (GMAIL_DOMAINS.has(domain)) return 'gmail';
-  if (OUTLOOK_DOMAINS.has(domain)) return 'outlook';
+  if (['gmail.com', 'googlemail.com', 'google.com'].includes(domain)) return 'gmail';
+  if (['hotmail.com', 'outlook.com', 'live.com', 'msn.com', 'office365.com'].includes(domain)) return 'outlook';
+  if (domain.includes('yahoo')) return 'yahoo';
+  if (['icloud.com', 'me.com', 'mac.com'].includes(domain)) return 'icloud';
+  if (KNOWN_IMAP_SERVERS[domain]) return 'known';
 
-  // Try DNS lookup for imap.domain
-  try {
-    // Synchronous check using dns.resolve - we'll handle this asynchronously in the caller
-    // For synchronous detection, we check common patterns
-    const commonHostingDomains = [
-      'yahoo.com', 'yahoo.co.uk', 'yahoo.de', 'yahoo.fr', 'yahoo.it', 'yahoo.es',
-      'aol.com', 'icloud.com', 'me.com', 'mac.com',
-      'protonmail.com', 'proton.me', 'pm.me',
-      'zoho.com', 'yandex.com', 'yandex.ru',
-      'gmx.com', 'gmx.net', 'gmx.de', 'gmx.co.uk',
-      'web.de', 'mail.com', 't-online.de',
-    ];
-
-    if (commonHostingDomains.includes(domain)) return 'hosting';
-
-    // Default to unknown - the caller should try DNS resolution
-    return 'unknown';
-  } catch {
-    return 'unknown';
-  }
+  return 'unknown';
 }
 
 /**
- * Async version that actually does DNS resolution
+ * Resolve the IMAP server for an email address.
+ * This function mirrors the Python version's logic:
+ * 1. Check known providers map
+ * 2. Try DNS resolution for imap.domain
+ * 3. Fallback to mail.domain
  */
-export async function detectImapTypeAsync(email: string): Promise<'gmail' | 'outlook' | 'hosting' | 'unknown'> {
-  const domain = email.split('@')[1]?.toLowerCase();
-  if (!domain) return 'unknown';
+export async function resolveImapServer(email: string, customServer?: string): Promise<{ hosts: string[]; type: string }> {
+  const domain = getDomain(email);
+  if (!domain) return { hosts: ['localhost'], type: 'unknown' };
 
-  if (GMAIL_DOMAINS.has(domain)) return 'gmail';
-  if (OUTLOOK_DOMAINS.has(domain)) return 'outlook';
+  // If user provided a custom server, use it directly
+  if (customServer && customServer.trim()) {
+    return { hosts: [customServer.trim()], type: 'custom' };
+  }
 
-  // Try DNS lookup
+  // Step 1: Check known providers
+  const known = KNOWN_IMAP_SERVERS[domain];
+  if (known) {
+    const type = detectImapType(email);
+    return { hosts: [known.host], type };
+  }
+
+  // Step 2: Try DNS resolution for imap.domain (like Python's socket.gethostbyname)
+  const candidates: string[] = [];
+  const tried: string[] = [];
+
+  // Try imap.domain first
+  const imapSubdomain = `imap.${domain}`;
+  tried.push(imapSubdomain);
   try {
-    const { resolve4 } = await import('dns/promises');
-    await resolve4(`imap.${domain}`);
-    return 'hosting';
+    await resolve4(imapSubdomain);
+    candidates.push(imapSubdomain);
   } catch {
-    return 'unknown';
+    // imap.domain doesn't resolve
   }
-}
 
-/**
- * Get IMAP server address based on type and domain
- */
-export function getImapServer(type: string, domain: string): string {
-  switch (type) {
-    case 'gmail':
-      return 'imap.gmail.com';
-    case 'outlook':
-      return 'outlook.office365.com';
-    case 'hosting':
-      return `imap.${domain}`;
-    default:
-      return `mail.${domain}`;
+  // Try mail.domain
+  const mailSubdomain = `mail.${domain}`;
+  tried.push(mailSubdomain);
+  try {
+    await resolve4(mailSubdomain);
+    // Only add if imap.domain didn't resolve
+    if (candidates.length === 0) {
+      candidates.push(mailSubdomain);
+    }
+  } catch {
+    // mail.domain doesn't resolve either
   }
+
+  // If DNS resolved something, use it
+  if (candidates.length > 0) {
+    return { hosts: candidates, type: 'hosting' };
+  }
+
+  // Step 3: Final fallback - try both imap.domain and mail.domain as IMAP hosts
+  // Even if DNS didn't resolve from this machine, the server might still be reachable
+  return { hosts: [imapSubdomain, mailSubdomain], type: 'fallback' };
 }
 
 // ============================================================
-// IMAP Client Creation & Connection
+// IMAP Client Creation & Connection (with fallback)
 // ============================================================
 
+const CONNECT_TIMEOUT = 15_000; // 15 seconds
+
 /**
- * Create an IMAP client instance (does not connect)
+ * Create an ImapFlow client instance for a specific server
  */
-export function createImapClient(email: string, password: string, customServer?: string): ImapFlow {
-  const domain = email.split('@')[1]?.toLowerCase() || '';
-  const type = detectImapType(email);
-  const server = customServer || getImapServer(type, domain);
+function createClientForServer(email: string, password: string, host: string, port?: number): ImapFlow {
+  const isProtonBridge = host === '127.0.0.1';
 
   return new ImapFlow({
-    host: server,
-    port: 993,
-    secure: true,
+    host,
+    port: port || (isProtonBridge ? 1143 : 993),
+    secure: !isProtonBridge,
     auth: {
       user: email,
       pass: password,
     },
     logger: false,
+    connectTimeout: CONNECT_TIMEOUT,
+    greetingTimeout: CONNECT_TIMEOUT,
   });
 }
 
 /**
- * Create, connect, and authenticate an IMAP client
+ * Connect to an IMAP server with automatic fallback.
+ * Mirrors the Python version: try detected server, then fallbacks.
+ * Returns the connected client and connection info.
  */
 export async function connectAndAuthenticate(
   email: string,
   password: string,
   customServer?: string
+): Promise<{ client: ImapFlow; info: ConnectionInfo }> {
+  const resolution = await resolveImapServer(email, customServer);
+  const tried: string[] = [];
+  let lastError: Error | null = null;
+
+  for (const host of resolution.hosts) {
+    tried.push(host);
+    const known = Object.entries(KNOWN_IMAP_SERVERS).find(([, v]) => v.host === host);
+    const port = known?.[1]?.port;
+
+    const client = createClientForServer(email, password, host, port);
+
+    try {
+      await client.connect();
+      return {
+        client,
+        info: {
+          server: host,
+          type: resolution.type,
+          tried,
+        },
+      };
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error(String(err));
+      try { await client.logout(); } catch { /* ignore */ }
+      continue;
+    }
+  }
+
+  throw new Error(
+    `Could not connect to any IMAP server for ${email}. Tried: ${tried.join(', ')}. Last error: ${lastError?.message || 'Unknown error'}`
+  );
+}
+
+/**
+ * Helper that returns just the client (for backward compatibility with API routes)
+ */
+export async function connectClient(
+  email: string,
+  password: string,
+  customServer?: string
 ): Promise<ImapFlow> {
-  const client = createImapClient(email, password, customServer);
-  await client.connect();
+  const { client } = await connectAndAuthenticate(email, password, customServer);
   return client;
 }
 
@@ -264,14 +523,12 @@ function walkBodyStructure(
 ): BodyPartInfo[] {
   const parts: BodyPartInfo[] = [];
 
-  // If multipart, recurse into children
   if (structure.type.startsWith('multipart/') && structure.childNodes) {
     structure.childNodes.forEach((child, index) => {
       const childPart = partPrefix ? `${partPrefix}.${index + 1}` : `${index + 1}`;
       parts.push(...walkBodyStructure(child, childPart));
     });
   } else {
-    // Leaf node
     const filename =
       structure.dispositionParameters?.filename ||
       structure.parameters?.filename ||
@@ -299,10 +556,8 @@ function hasAttachmentInStructure(structure: MessageStructureObject): boolean {
     return structure.childNodes.some((child) => hasAttachmentInStructure(child));
   }
 
-  // It's an attachment if it has attachment disposition or is a non-text part
   if (structure.disposition === 'attachment') return true;
   if (!structure.type.startsWith('text/') && !structure.type.startsWith('multipart/')) {
-    // Non-text, non-multipart part with a filename is likely an attachment
     const filename =
       structure.dispositionParameters?.filename ||
       structure.parameters?.filename;
@@ -323,7 +578,6 @@ function findBodyParts(
 
   function walk(s: MessageStructureObject, prefix: string): void {
     if (s.type.startsWith('multipart/') && s.childNodes) {
-      // For multipart/alternative, prefer HTML over text
       if (s.type === 'multipart/alternative') {
         for (let i = s.childNodes.length - 1; i >= 0; i--) {
           const child = s.childNodes[i];
@@ -338,7 +592,6 @@ function findBodyParts(
           }
         }
       } else {
-        // For other multipart types, walk all children
         s.childNodes.forEach((child, i) => {
           const childPrefix = prefix ? `${prefix}.${i + 1}` : `${i + 1}`;
           walk(child, childPrefix);
@@ -364,13 +617,10 @@ function extractAttachments(structure: MessageStructureObject): EmailAttachment[
   const allParts = walkBodyStructure(structure);
   return allParts
     .filter((part) => {
-      // Skip text/html and text/plain body parts
       if (part.contentType === 'text/html' || part.contentType === 'text/plain') {
         if (part.disposition !== 'attachment') return false;
       }
-      // Include parts with attachment disposition
       if (part.disposition === 'attachment') return true;
-      // Include non-text parts with filenames
       if (
         !part.contentType.startsWith('text/') &&
         !part.contentType.startsWith('multipart/') &&
@@ -381,9 +631,10 @@ function extractAttachments(structure: MessageStructureObject): EmailAttachment[
       return false;
     })
     .map((part) => ({
-      filename: part.filename || `attachment_${part.partNo}`,
+      filename: decodeMimeHeader(part.filename || `attachment_${part.partNo}`),
       contentType: part.contentType,
       size: part.size,
+      partId: part.partNo,
     }));
 }
 
@@ -403,9 +654,6 @@ function toEmailSummary(msg: FetchMessageObject): EmailSummary {
   const flags = msg.flags ? Array.from(msg.flags) : [];
   const hasAttachments = msg.bodyStructure ? hasAttachmentInStructure(msg.bodyStructure) : false;
 
-  // Build a snippet from the envelope in-reply-to or a preview placeholder
-  const snippet = '';
-
   return {
     uid: String(msg.uid),
     from: fromName || fromEmail,
@@ -414,7 +662,7 @@ function toEmailSummary(msg: FetchMessageObject): EmailSummary {
     date,
     flags,
     hasAttachments,
-    snippet,
+    snippet: '',
   };
 }
 
@@ -431,39 +679,30 @@ export async function fetchEmails(
   const searchTerm = options?.search;
   const fromFilter = options?.from;
 
-  // Lock the mailbox
   const lock = await client.getMailboxLock(folder);
   try {
     // Build search query
     const searchQuery: Record<string, string | boolean> = {};
 
-    if (searchTerm && fromFilter) {
-      // Use OR for combined search
-      // imapflow search doesn't have direct OR in the object, so search by both
-      searchQuery.from = fromFilter;
-      searchQuery.subject = searchTerm;
-    } else if (searchTerm) {
-      searchQuery.subject = searchTerm;
-    } else if (fromFilter) {
+    if (fromFilter) {
       searchQuery.from = fromFilter;
     }
+    if (searchTerm) {
+      searchQuery.subject = searchTerm;
+    }
 
-    // If no search criteria, search all
     if (!searchTerm && !fromFilter) {
       searchQuery.all = true;
     }
 
-    // Search for matching UIDs
     const matchingUids = await client.search(searchQuery, { uid: true });
     if (!matchingUids || matchingUids.length === 0) {
       return { emails: [], total: 0 };
     }
 
-    // Sort UIDs descending (newest first)
     const sortedUids = [...matchingUids].sort((a, b) => b - a);
     const total = sortedUids.length;
 
-    // Paginate
     const start = (page - 1) * limit;
     const pageUids = sortedUids.slice(start, start + limit);
 
@@ -471,7 +710,7 @@ export async function fetchEmails(
       return { emails: [], total };
     }
 
-    // Fetch messages for this page
+    // Fetch messages - request bodyStructure for attachment info and preview
     const fetchQuery = {
       uid: true,
       flags: true,
@@ -485,10 +724,40 @@ export async function fetchEmails(
       messages.push(msg);
     }
 
-    // Sort messages by UID descending (should already be, but ensure)
     messages.sort((a, b) => b.uid - a.uid);
 
+    // For snippets, fetch the text body for the first few emails on the page
     const emails = messages.map(toEmailSummary);
+
+    // Try to fetch snippets for emails (text preview, first 150 chars)
+    if (emails.length > 0 && emails.length <= limit) {
+      try {
+        // Fetch a small preview for each email
+        const snippetUids = emails.map(e => e.uid);
+        // Use BODY.PEEK[1] for the first text part (usually the body preview)
+        for await (const msg of client.fetch(snippetUids, {
+          uid: true,
+          bodyParts: ['1'],
+        }, { uid: true })) {
+          const idx = emails.findIndex(e => e.uid === String(msg.uid));
+          if (idx !== -1 && msg.bodyParts) {
+            const part = msg.bodyParts.get('1');
+            if (part && Buffer.isBuffer(part)) {
+              const text = decodeBuffer(part);
+              // Strip HTML if present and take first 150 chars
+              const cleanText = text
+                .replace(/<[^>]*>/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+              emails[idx].snippet = cleanText.substring(0, 150);
+            }
+          }
+        }
+      } catch {
+        // Snippet fetching is best-effort, don't fail the whole request
+      }
+    }
+
     return { emails, total };
   } finally {
     lock.release();
@@ -505,7 +774,6 @@ export async function fetchEmailByUid(
 ): Promise<EmailDetail | null> {
   const lock = await client.getMailboxLock(folder);
   try {
-    // First fetch: get structure and metadata
     const msg = await client.fetchOne(
       uid,
       {
@@ -521,7 +789,6 @@ export async function fetchEmailByUid(
 
     if (!msg) return null;
 
-    // Extract basic info
     const summary = toEmailSummary(msg);
 
     // Extract "to" field from envelope
@@ -534,7 +801,16 @@ export async function fetchEmailByUid(
       .filter(Boolean)
       .join(', ');
 
-    // Analyze body structure
+    // Extract "cc" field from envelope
+    const ccRecipients = msg.envelope?.cc || [];
+    const cc = ccRecipients
+      .map((r) => {
+        const name = r.name ? decodeMimeHeader(r.name) : '';
+        return name ? `${name} <${r.address}>` : r.address;
+      })
+      .filter(Boolean)
+      .join(', ');
+
     let html = '';
     let text = '';
     const attachments: EmailAttachment[] = [];
@@ -542,11 +818,9 @@ export async function fetchEmailByUid(
     if (msg.bodyStructure) {
       attachments.push(...extractAttachments(msg.bodyStructure));
 
-      // Find HTML and text body parts
       const { htmlPart, textPart } = findBodyParts(msg.bodyStructure);
 
-      // Fetch body parts
-      const partsToFetch: Array<string | { key: string; start?: number; maxLength?: number }> = [];
+      const partsToFetch: string[] = [];
       if (htmlPart) partsToFetch.push(htmlPart);
       if (textPart) partsToFetch.push(textPart);
 
@@ -560,7 +834,6 @@ export async function fetchEmailByUid(
         if (detailMsg && typeof detailMsg === 'object' && 'bodyParts' in detailMsg && detailMsg.bodyParts) {
           if (htmlPart && detailMsg.bodyParts.has(htmlPart)) {
             const buf = detailMsg.bodyParts.get(htmlPart)!;
-            // Find charset from structure
             const htmlPartInfo = walkBodyStructure(msg.bodyStructure).find(
               (p) => p.partNo === htmlPart
             );
@@ -578,13 +851,14 @@ export async function fetchEmailByUid(
       }
     }
 
-    // Generate snippet from text content (strip HTML tags if needed)
+    // Generate snippet from text content
     const snippetText = text || html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
     const snippet = snippetText.substring(0, 150);
 
     return {
       ...summary,
       to,
+      cc,
       html,
       text,
       snippet,
@@ -596,7 +870,43 @@ export async function fetchEmailByUid(
 }
 
 /**
- * Delete email by UID (mark as \Deleted and expunge)
+ * Download an attachment by part ID
+ */
+export async function downloadAttachment(
+  client: ImapFlow,
+  folder: string,
+  uid: string,
+  partId: string
+): Promise<{ data: Buffer; filename: string; contentType: string } | null> {
+  const lock = await client.getMailboxLock(folder);
+  try {
+    const msg = await client.fetchOne(
+      uid,
+      { uid: true, bodyStructure: true, bodyParts: [partId] },
+      { uid: true }
+    );
+
+    if (!msg || !msg.bodyParts || !msg.bodyParts.has(partId)) return null;
+
+    const data = msg.bodyParts.get(partId)!;
+    if (!Buffer.isBuffer(data)) return null;
+
+    // Get filename and content type from structure
+    const allParts = walkBodyStructure(msg.bodyStructure);
+    const partInfo = allParts.find(p => p.partNo === partId);
+
+    return {
+      data,
+      filename: decodeMimeHeader(partInfo?.filename || `attachment_${partId}`),
+      contentType: partInfo?.contentType || 'application/octet-stream',
+    };
+  } finally {
+    lock.release();
+  }
+}
+
+/**
+ * Delete email by UID
  */
 export async function deleteEmailByUid(
   client: ImapFlow,
@@ -605,28 +915,7 @@ export async function deleteEmailByUid(
 ): Promise<boolean> {
   const lock = await client.getMailboxLock(folder);
   try {
-    // Mark as \Deleted and expunge
     await client.messageDelete(uid, { uid: true });
-    return true;
-  } catch {
-    return false;
-  } finally {
-    lock.release();
-  }
-}
-
-/**
- * Set flags on an email
- */
-export async function setFlags(
-  client: ImapFlow,
-  folder: string,
-  uid: string,
-  flags: string[]
-): Promise<boolean> {
-  const lock = await client.getMailboxLock(folder);
-  try {
-    await client.messageFlagsSet(uid, flags, { uid: true });
     return true;
   } catch {
     return false;

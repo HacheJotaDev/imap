@@ -22,6 +22,7 @@ export interface AttachmentInfo {
   filename: string;
   contentType: string;
   size: number;
+  partId: string;
 }
 
 export interface EmailDetail {
@@ -29,6 +30,7 @@ export interface EmailDetail {
   from: string;
   fromEmail: string;
   to: string;
+  cc: string;
   subject: string;
   date: string;
   flags: string[];
@@ -51,6 +53,8 @@ export interface AuthStatusResponse {
 export interface LoginResponse {
   ok: boolean;
   error?: string;
+  server?: string;
+  type?: string;
 }
 
 export interface FoldersResponse {

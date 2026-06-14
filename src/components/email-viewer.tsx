@@ -13,6 +13,8 @@ import {
   Download,
   Shield,
   AlertTriangle,
+  Copy,
+  ExternalLink,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -158,6 +160,22 @@ export function EmailViewer() {
     }
   };
 
+  const handleCopyEmail = (text: string) => {
+    navigator.clipboard.writeText(text).then(() => {
+      toast.success("Copied to clipboard");
+    }).catch(() => {
+      toast.error("Failed to copy");
+    });
+  };
+
+  const handleDownloadAttachment = (uid: string, partId: string, filename: string) => {
+    const url = `/api/emails/attachments/${uid}/${partId}?folder=${encodeURIComponent(selectedFolder)}`;
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+  };
+
   const isUnread = email ? !email.flags.includes("\\Seen") : false;
   const isFlagged = email ? email.flags.includes("\\Flagged") : false;
 
@@ -293,7 +311,7 @@ export function EmailViewer() {
         </h1>
 
         <div className="mt-3 space-y-1.5">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 group">
             <span className="text-xs font-medium text-muted-foreground w-8">
               From
             </span>
@@ -305,16 +323,48 @@ export function EmailViewer() {
                 &lt;{email.fromEmail}&gt;
               </span>
             )}
+            <button
+              onClick={() => handleCopyEmail(email.fromEmail)}
+              className="opacity-0 group-hover:opacity-100 transition-opacity"
+              aria-label="Copy email address"
+            >
+              <Copy className="h-3 w-3 text-muted-foreground hover:text-foreground" />
+            </button>
           </div>
 
           {email.to && (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 group">
               <span className="text-xs font-medium text-muted-foreground w-8">
                 To
               </span>
               <span className="text-sm text-foreground/70 truncate">
                 {email.to}
               </span>
+              <button
+                onClick={() => handleCopyEmail(email.to)}
+                className="opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                aria-label="Copy recipients"
+              >
+                <Copy className="h-3 w-3 text-muted-foreground hover:text-foreground" />
+              </button>
+            </div>
+          )}
+
+          {email.cc && (
+            <div className="flex items-center gap-2 group">
+              <span className="text-xs font-medium text-muted-foreground w-8">
+                Cc
+              </span>
+              <span className="text-sm text-foreground/70 truncate">
+                {email.cc}
+              </span>
+              <button
+                onClick={() => handleCopyEmail(email.cc)}
+                className="opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                aria-label="Copy CC recipients"
+              >
+                <Copy className="h-3 w-3 text-muted-foreground hover:text-foreground" />
+              </button>
             </div>
           )}
 
@@ -367,7 +417,7 @@ export function EmailViewer() {
             {email.attachments.map((att, idx) => (
               <div
                 key={idx}
-                className="flex items-center gap-2 px-3 py-1.5 rounded-md bg-muted/50 border border-border/50 text-xs"
+                className="flex items-center gap-2 px-3 py-1.5 rounded-md bg-muted/50 border border-border/50 text-xs hover:bg-muted/80 transition-colors"
               >
                 <Paperclip className="h-3 w-3 text-muted-foreground" />
                 <span className="text-foreground/80 truncate max-w-[120px]">
@@ -378,7 +428,13 @@ export function EmailViewer() {
                     ? `${(att.size / (1024 * 1024)).toFixed(1)}MB`
                     : `${(att.size / 1024).toFixed(0)}KB`}
                 </span>
-                <Button variant="ghost" size="icon" className="h-5 w-5">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-5 w-5 hover:text-primary"
+                  onClick={() => handleDownloadAttachment(email.uid, att.partId, att.filename)}
+                  aria-label={`Download ${att.filename}`}
+                >
                   <Download className="h-3 w-3" />
                 </Button>
               </div>
