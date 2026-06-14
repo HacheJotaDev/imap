@@ -1,0 +1,871 @@
+     1→     1→import { EventEmitter } from 'events';
+     2→     2→import { ConnectionOptions } from 'tls';
+     3→     3→import { Readable } from 'stream';
+     4→     4→
+     5→     5→export interface ImapFlowOptions {
+     6→     6→    /** Hostname of the IMAP server */
+     7→     7→    host: string;
+     8→     8→    /** Port number for the IMAP server */
+     9→     9→    port: number;
+    10→    10→    /** If true, the connection will use TLS. If false, then TLS is used only if the server supports STARTTLS extension */
+    11→    11→    secure?: boolean;
+    12→    12→    /** Servername for SNI (or when host is set to an IP address) */
+    13→    13→    servername?: string;
+    14→    14→    /** If true, do not use COMPRESS=DEFLATE extension even if server supports it */
+    15→    15→    disableCompression?: boolean;
+    16→    16→    /** Authentication options */
+    17→    17→    auth?: {
+    18→    18→        /** Username */
+    19→    19→        user: string;
+    20→    20→        /** Password for regular authentication (if using OAuth2 then use `accessToken` instead) */
+    21→    21→        pass?: string;
+    22→    22→        /** OAuth2 access token, if using OAuth2 authentication */
+    23→    23→        accessToken?: string;
+    24→    24→        /** Optional login method override. Set to 'LOGIN', 'AUTH=LOGIN' or 'AUTH=PLAIN' to use specific method */
+    25→    25→        loginMethod?: string;
+    26→    26→        /** Authorization identity for SASL PLAIN (used for admin impersonation/delegation). When set, authenticates as `user` but authorizes as `authzid` */
+    27→    27→        authzid?: string;
+    28→    28→    };
+    29→    29→    /** Client identification info sent to the server if server supports ID extension */
+    30→    30→    clientInfo?: IdInfoObject;
+    31→    31→    /** If true, then do not start IDLE when connection is established */
+    32→    32→    disableAutoIdle?: boolean;
+    33→    33→    /** Additional TLS options (see Node.js TLS documentation) */
+    34→    34→    tls?: ConnectionOptions;
+    35→    35→    /** Custom logger instance. Set to false to disable logging */
+    36→    36→    logger?: Logger | false;
+    37→    37→    /** If true, log data read and written to socket encoded in base64 */
+    38→    38→    logRaw?: boolean;
+    39→    39→    /** If true, emit 'log' events */
+    40→    40→    emitLogs?: boolean;
+    41→    41→    /** If true, then logs out automatically after successful authentication */
+    42→    42→    verifyOnly?: boolean;
+    43→    43→    /** If true and verifyOnly is set, lists mailboxes */
+    44→    44→    includeMailboxes?: boolean;
+    45→    45→    /** Proxy URL. Supports HTTP CONNECT (http:, https:) and SOCKS (socks:, socks4:, socks5:) proxies */
+    46→    46→    proxy?: string;
+    47→    47→    /** If true, then use QRESYNC instead of CONDSTORE. EXPUNGE notifications will include UID instead of sequence number */
+    48→    48→    qresync?: boolean;
+    49→    49→    /** If set, then breaks and restarts IDLE every maxIdleTime ms */
+    50→    50→    maxIdleTime?: number;
+    51→    51→    /** What command to run if IDLE is not supported. Defaults to 'NOOP' */
+    52→    52→    missingIdleCommand?: 'NOOP' | 'SELECT' | 'STATUS';
+    53→    53→    /** If true, ignores BINARY extension when making FETCH and APPEND calls */
+    54→    54→    disableBinary?: boolean;
+    55→    55→    /** If true, do not enable supported extensions */
+    56→    56→    disableAutoEnable?: boolean;
+    57→    57→    /** How long to wait for the connection to be established. Defaults to 90 seconds */
+    58→    58→    connectionTimeout?: number;
+    59→    59→    /** How long to wait for the greeting. Defaults to 16 seconds */
+    60→    60→    greetingTimeout?: number;
+    61→    61→    /** How long to wait for socket inactivity before timing out the connection. Defaults to 5 minutes */
+    62→    62→    socketTimeout?: number;
+    63→    63→    /**
+    64→    64→     * Maximum allowed length in bytes of a single response line (a response without a literal).
+    65→    65→     * Guards against a malicious or broken server that never sends a line terminator. Defaults to
+    66→    66→     * 1GB.
+    67→    67→     */
+    68→    68→    maxLineLength?: number;
+    69→    69→    /**
+    70→    70→     * Maximum allowed size in bytes of a single IMAP literal block. Bounds peak memory allocation
+    71→    71→     * against a malicious or broken server announcing an oversized literal. Defaults to 1GB.
+    72→    72→     */
+    73→    73→    maxLiteralSize?: number;
+    74→    74→    /**
+    75→    75→     * Threshold in milliseconds for warning that a mailbox lock has been held
+    76→    76→     * for a long time (diagnostic for forgotten release() calls). Defaults to
+    77→    77→     * 30 minutes. Set to 0 or false to disable.
+    78→    78→     */
+    79→    79→    maxLockHoldTime?: number | false;
+    80→    80→    /** If true, uses TLS. If false, uses cleartext. If not set, upgrades to TLS if available */
+    81→    81→    doSTARTTLS?: boolean;
+    82→    82→    /** Custom instance ID string for logs */
+    83→    83→    id?: string;
+    84→    84→    /** Optional expunge event handler function */
+    85→    85→    expungeHandler?: (event: ExpungeEvent) => Promise<void> | void;
+    86→    86→}
+    87→    87→
+    88→    88→export interface Logger {
+    89→    89→    debug(obj: any): void;
+    90→    90→    info(obj: any): void;
+    91→    91→    warn(obj: any): void;
+    92→    92→    error(obj: any): void;
+    93→    93→}
+    94→    94→
+    95→    95→export interface MailboxObject {
+    96→    96→    /** Mailbox path */
+    97→    97→    path: string;
+    98→    98→    /** Mailbox path delimiter, usually "." or "/" */
+    99→    99→    delimiter: string;
+   100→   100→    /** List of flags for this mailbox */
+   101→   101→    flags: Set<string>;
+   102→   102→    /** One of special-use flags (if applicable): "\All", "\Archive", "\Drafts", "\Flagged", "\Junk", "\Sent", "\Trash". Additionally INBOX has non-standard "\Inbox" flag set */
+   103→   103→    specialUse?: string;
+   104→   104→    /** True if mailbox was found from the output of LIST command */
+   105→   105→    listed?: boolean;
+   106→   106→    /** True if mailbox was found from the output of LSUB command */
+   107→   107→    subscribed?: boolean;
+   108→   108→    /** A Set of flags available to use in this mailbox. If it is not set or includes special flag "\*" then any flag can be used */
+   109→   109→    permanentFlags?: Set<string>;
+   110→   110→    /** Unique mailbox ID if server has OBJECTID extension enabled */
+   111→   111→    mailboxId?: string;
+   112→   112→    /** Latest known modseq value if server has CONDSTORE or XYMHIGHESTMODSEQ enabled */
+   113→   113→    highestModseq?: bigint;
+   114→   114→    /** If true then the server doesn't support the persistent storage of mod-sequences for the mailbox */
+   115→   115→    noModseq?: boolean;
+   116→   116→    /** Mailbox UIDVALIDITY value */
+   117→   117→    uidValidity: bigint;
+   118→   118→    /** Next predicted UID */
+   119→   119→    uidNext: number;
+   120→   120→    /** Messages in this folder */
+   121→   121→    exists: number;
+   122→   122→    /** Read-only state */
+   123→   123→    readOnly?: boolean;
+   124→   124→}
+   125→   125→
+   126→   126→export interface MailboxLockObject {
+   127→   127→    /** Mailbox path */
+   128→   128→    path: string;
+   129→   129→    /** Release current lock */
+   130→   130→    release(): void;
+   131→   131→}
+   132→   132→
+   133→   133→export interface IdInfoObject {
+   134→   134→    /** Name of the program */
+   135→   135→    name?: string;
+   136→   136→    /** Version number of the program */
+   137→   137→    version?: string;
+   138→   138→    /** Name of the operating system */
+   139→   139→    os?: string;
+   140→   140→    /** Vendor of the client/server */
+   141→   141→    vendor?: string;
+   142→   142→    /** URL to contact for support */
+   143→   143→    'support-url'?: string;
+   144→   144→    /** Date program was released */
+   145→   145→    date?: Date;
+   146→   146→    [key: string]: any;
+   147→   147→}
+   148→   148→
+   149→   149→export interface QuotaResponse {
+   150→   150→    /** Mailbox path this quota applies to */
+   151→   151→    path: string;
+   152→   152→    /** Storage quota if provided by server */
+   153→   153→    storage?: {
+   154→   154→        /** Used storage in bytes */
+   155→   155→        used: number;
+   156→   156→        /** Total storage available */
+   157→   157→        limit: number;
+   158→   158→    };
+   159→   159→    /** Message count quota if provided by server */
+   160→   160→    messages?: {
+   161→   161→        /** Stored messages */
+   162→   162→        used: number;
+   163→   163→        /** Maximum messages allowed */
+   164→   164→        limit: number;
+   165→   165→    };
+   166→   166→}
+   167→   167→
+   168→   168→export interface ListResponse {
+   169→   169→    /** Mailbox path (unicode string) */
+   170→   170→    path: string;
+   171→   171→    /** Mailbox path as listed in the LIST/LSUB response */
+   172→   172→    pathAsListed: string;
+   173→   173→    /** Mailbox name (last part of path after delimiter) */
+   174→   174→    name: string;
+   175→   175→    /** Mailbox path delimiter, usually "." or "/" */
+   176→   176→    delimiter: string;
+   177→   177→    /** An array of parent folder names. All names are in unicode */
+   178→   178→    parent: string[];
+   179→   179→    /** Same as parent, but as a complete string path (unicode string) */
+   180→   180→    parentPath: string;
+   181→   181→    /** A set of flags for this mailbox */
+   182→   182→    flags: Set<string>;
+   183→   183→    /** One of special-use flags (if applicable) */
+   184→   184→    specialUse?: string;
+   185→   185→    /** True if mailbox was found from the output of LIST command */
+   186→   186→    listed: boolean;
+   187→   187→    /** True if mailbox was found from the output of LSUB command */
+   188→   188→    subscribed: boolean;
+   189→   189→    /** If statusQuery was used, then this value includes the status response */
+   190→   190→    status?: StatusObject;
+   191→   191→}
+   192→   192→
+   193→   193→export interface ListOptions {
+   194→   194→    /** Request status items for every listed entry */
+   195→   195→    statusQuery?: {
+   196→   196→        /** If true request count of messages */
+   197→   197→        messages?: boolean;
+   198→   198→        /** If true request count of messages with \Recent tag */
+   199→   199→        recent?: boolean;
+   200→   200→        /** If true request predicted next UID */
+   201→   201→        uidNext?: boolean;
+   202→   202→        /** If true request mailbox UIDVALIDITY value */
+   203→   203→        uidValidity?: boolean;
+   204→   204→        /** If true request count of unseen messages */
+   205→   205→        unseen?: boolean;
+   206→   206→        /** If true request last known modseq value */
+   207→   207→        highestModseq?: boolean;
+   208→   208→    };
+   209→   209→    /** Set specific paths as special use folders */
+   210→   210→    specialUseHints?: {
+   211→   211→        /** Path to "Sent Mail" folder */
+   212→   212→        sent?: string;
+   213→   213→        /** Path to "Trash" folder */
+   214→   214→        trash?: string;
+   215→   215→        /** Path to "Junk Mail" folder */
+   216→   216→        junk?: string;
+   217→   217→        /** Path to "Drafts" folder */
+   218→   218→        drafts?: string;
+   219→   219→    };
+   220→   220→}
+   221→   221→
+   222→   222→export interface ListTreeResponse {
+   223→   223→    /** If true then this is root node without any additional properties besides folders */
+   224→   224→    root?: boolean;
+   225→   225→    /** Mailbox path */
+   226→   226→    path?: string;
+   227→   227→    /** Mailbox name (last part of path after delimiter) */
+   228→   228→    name?: string;
+   229→   229→    /** Mailbox path delimiter, usually "." or "/" */
+   230→   230→    delimiter?: string;
+   231→   231→    /** List of flags for this mailbox */
+   232→   232→    flags?: Set<string>;
+   233→   233→    /** One of special-use flags (if applicable) */
+   234→   234→    specialUse?: string;
+   235→   235→    /** True if mailbox was found from the output of LIST command */
+   236→   236→    listed?: boolean;
+   237→   237→    /** True if mailbox was found from the output of LSUB command */
+   238→   238→    subscribed?: boolean;
+   239→   239→    /** If true then this mailbox can not be selected in the UI */
+   240→   240→    disabled?: boolean;
+   241→   241→    /** An array of subfolders */
+   242→   242→    folders?: ListTreeResponse[];
+   243→   243→    /** Status response */
+   244→   244→    status?: StatusObject;
+   245→   245→}
+   246→   246→
+   247→   247→export interface MailboxCreateResponse {
+   248→   248→    /** Full mailbox path */
+   249→   249→    path: string;
+   250→   250→    /** Unique mailbox ID if server supports OBJECTID extension */
+   251→   251→    mailboxId?: string;
+   252→   252→    /** If true then mailbox was created otherwise it already existed */
+   253→   253→    created: boolean;
+   254→   254→}
+   255→   255→
+   256→   256→export interface MailboxRenameResponse {
+   257→   257→    /** Full mailbox path that was renamed */
+   258→   258→    path: string;
+   259→   259→    /** New full mailbox path */
+   260→   260→    newPath: string;
+   261→   261→}
+   262→   262→
+   263→   263→export interface MailboxDeleteResponse {
+   264→   264→    /** Full mailbox path that was deleted */
+   265→   265→    path: string;
+   266→   266→}
+   267→   267→
+   268→   268→export interface StatusObject {
+   269→   269→    /** Full mailbox path that was checked */
+   270→   270→    path: string;
+   271→   271→    /** Count of messages */
+   272→   272→    messages?: number;
+   273→   273→    /** Count of messages with \Recent tag */
+   274→   274→    recent?: number;
+   275→   275→    /** Predicted next UID */
+   276→   276→    uidNext?: number;
+   277→   277→    /** Mailbox UIDVALIDITY value */
+   278→   278→    uidValidity?: bigint;
+   279→   279→    /** Count of unseen messages */
+   280→   280→    unseen?: number;
+   281→   281→    /** Last known modseq value (if CONDSTORE extension is enabled) */
+   282→   282→    highestModseq?: bigint;
+   283→   283→}
+   284→   284→
+   285→   285→export type SequenceString = string | number | bigint;
+   286→   286→
+   287→   287→export interface SearchObject {
+   288→   288→    /** Message ordering sequence range */
+   289→   289→    seq?: SequenceString;
+   290→   290→    /** Messages with (value is true) or without (value is false) \Answered flag */
+   291→   291→    answered?: boolean;
+   292→   292→    /** Messages with (value is true) or without (value is false) \Deleted flag */
+   293→   293→    deleted?: boolean;
+   294→   294→    /** Messages with (value is true) or without (value is false) \Draft flag */
+   295→   295→    draft?: boolean;
+   296→   296→    /** Messages with (value is true) or without (value is false) \Flagged flag */
+   297→   297→    flagged?: boolean;
+   298→   298→    /** Messages with (value is true) or without (value is false) \Seen flag */
+   299→   299→    seen?: boolean;
+   300→   300→    /** If true matches all messages */
+   301→   301→    all?: boolean;
+   302→   302→    /** If true matches messages that have the \Recent flag set but not the \Seen flag */
+   303→   303→    new?: boolean;
+   304→   304→    /** If true matches messages that do not have the \Recent flag set */
+   305→   305→    old?: boolean;
+   306→   306→    /** If true matches messages that have the \Recent flag set */
+   307→   307→    recent?: boolean;
+   308→   308→    /** Matches From: address field */
+   309→   309→    from?: string;
+   310→   310→    /** Matches To: address field */
+   311→   311→    to?: string;
+   312→   312→    /** Matches Cc: address field */
+   313→   313→    cc?: string;
+   314→   314→    /** Matches Bcc: address field */
+   315→   315→    bcc?: string;
+   316→   316→    /** Matches message body */
+   317→   317→    body?: string;
+   318→   318→    /** Matches message subject */
+   319→   319→    subject?: string;
+   320→   320→    /** Matches any text in headers and body */
+   321→   321→    text?: string;
+   322→   322→    /** Matches messages larger than value */
+   323→   323→    larger?: number;
+   324→   324→    /** Matches messages smaller than value */
+   325→   325→    smaller?: number;
+   326→   326→    /** UID sequence range */
+   327→   327→    uid?: SequenceString;
+   328→   328→    /** Matches messages with modseq higher than value */
+   329→   329→    modseq?: bigint;
+   330→   330→    /** Unique email ID. Only used if server supports OBJECTID or X-GM-EXT-1 extensions */
+   331→   331→    emailId?: string;
+   332→   332→    /** Unique thread ID. Only used if server supports OBJECTID or X-GM-EXT-1 extensions */
+   333→   333→    threadId?: string;
+   334→   334→    /** Matches messages received before date */
+   335→   335→    before?: Date | string;
+   336→   336→    /** Matches messages received on date (ignores time) */
+   337→   337→    on?: Date | string;
+   338→   338→    /** Matches messages received after date */
+   339→   339→    since?: Date | string;
+   340→   340→    /** Matches messages sent before date */
+   341→   341→    sentBefore?: Date | string;
+   342→   342→    /** Matches messages sent on date (ignores time) */
+   343→   343→    sentOn?: Date | string;
+   344→   344→    /** Matches messages sent after date */
+   345→   345→    sentSince?: Date | string;
+   346→   346→    /** Matches messages that have the custom flag set */
+   347→   347→    keyword?: string;
+   348→   348→    /** Matches messages that do not have the custom flag set */
+   349→   349→    unKeyword?: string;
+   350→   350→    /** Matches messages with header key set if value is true or messages where header partially matches a string value */
+   351→   351→    header?: { [key: string]: boolean | string };
+   352→   352→    /** A SearchObject object. It must not match */
+   353→   353→    not?: SearchObject;
+   354→   354→    /** An array of 2 or more SearchObject objects. At least one of these must match */
+   355→   355→    or?: SearchObject[];
+   356→   356→    /** Gmail raw search query (only for Gmail) */
+   357→   357→    gmraw?: string;
+   358→   358→    /** Gmail raw search query (alias for gmraw) */
+   359→   359→    gmailraw?: string;
+   360→   360→    /** Gmail label filter (only for Gmail). Compiles to an X-GM-RAW "label:"/"-label:" query. "has" matches messages carrying all listed labels, "not" excludes messages carrying any listed label */
+   361→   361→    labels?: { has?: string[]; not?: string[] };
+   362→   362→}
+   363→   363→
+   364→   364→export interface FetchQueryObject {
+   365→   365→    /** If true then include UID in the response */
+   366→   366→    uid?: boolean;
+   367→   367→    /** If true then include flags Set in the response */
+   368→   368→    flags?: boolean;
+   369→   369→    /** If true then include parsed BODYSTRUCTURE object in the response */
+   370→   370→    bodyStructure?: boolean;
+   371→   371→    /** If true then include parsed ENVELOPE object in the response */
+   372→   372→    envelope?: boolean;
+   373→   373→    /** If true then include internal date value in the response */
+   374→   374→    internalDate?: boolean;
+   375→   375→    /** If true then include message size in the response */
+   376→   376→    size?: boolean;
+   377→   377→    /** If true then include full message in the response */
+   378→   378→    source?:
+   379→   379→        | boolean
+   380→   380→        | {
+   381→   381→              /** Include full message in the response starting from start byte */
+   382→   382→              start?: number;
+   383→   383→              /** Include full message in the response, up to maxLength bytes */
+   384→   384→              maxLength?: number;
+   385→   385→          };
+   386→   386→    /** If true then include thread ID in the response (only if server supports either OBJECTID or X-GM-EXT-1 extensions) */
+   387→   387→    threadId?: boolean;
+   388→   388→    /** If true then include GMail labels in the response (only if server supports X-GM-EXT-1 extension) */
+   389→   389→    labels?: boolean;
+   390→   390→    /** If true then includes full headers of the message in the response. If the value is an array of header keys then includes only headers listed in the array */
+   391→   391→    headers?: boolean | string[];
+   392→   392→    /** An array of BODYPART identifiers to include in the response */
+   393→   393→    bodyParts?: Array<string | { key: string; start?: number; maxLength?: number }>;
+   394→   394→    /** Fast macro equivalent to flags, internalDate, size */
+   395→   395→    fast?: boolean;
+   396→   396→    /** All macro equivalent to flags, internalDate, size, envelope */
+   397→   397→    all?: boolean;
+   398→   398→    /** Full macro equivalent to flags, internalDate, size, envelope, bodyStructure */
+   399→   399→    full?: boolean;
+   400→   400→}
+   401→   401→
+   402→   402→export interface MessageAddressObject {
+   403→   403→    /** Name of the address object (unicode) */
+   404→   404→    name?: string;
+   405→   405→    /** Email address */
+   406→   406→    address?: string;
+   407→   407→}
+   408→   408→
+   409→   409→export interface MessageEnvelopeObject {
+   410→   410→    /** Header date */
+   411→   411→    date?: Date;
+   412→   412→    /** Message subject (unicode) */
+   413→   413→    subject?: string;
+   414→   414→    /** Message ID of the message */
+   415→   415→    messageId?: string;
+   416→   416→    /** Message ID from In-Reply-To header */
+   417→   417→    inReplyTo?: string;
+   418→   418→    /** Array of addresses from the From: header */
+   419→   419→    from?: MessageAddressObject[];
+   420→   420→    /** Array of addresses from the Sender: header */
+   421→   421→    sender?: MessageAddressObject[];
+   422→   422→    /** Array of addresses from the Reply-To: header */
+   423→   423→    replyTo?: MessageAddressObject[];
+   424→   424→    /** Array of addresses from the To: header */
+   425→   425→    to?: MessageAddressObject[];
+   426→   426→    /** Array of addresses from the Cc: header */
+   427→   427→    cc?: MessageAddressObject[];
+   428→   428→    /** Array of addresses from the Bcc: header */
+   429→   429→    bcc?: MessageAddressObject[];
+   430→   430→}
+   431→   431→
+   432→   432→export interface MessageStructureObject {
+   433→   433→    /** Body part number. This value can be used to later fetch the contents of this part of the message */
+   434→   434→    part?: string;
+   435→   435→    /** Content-Type of this node */
+   436→   436→    type: string;
+   437→   437→    /** Additional parameters for Content-Type, eg "charset" */
+   438→   438→    parameters?: { [key: string]: string };
+   439→   439→    /** Content-ID */
+   440→   440→    id?: string;
+   441→   441→    /** Transfer encoding */
+   442→   442→    encoding?: string;
+   443→   443→    /** Expected size of the node */
+   444→   444→    size?: number;
+   445→   445→    /** Message envelope of embedded RFC822 message */
+   446→   446→    envelope?: MessageEnvelopeObject;
+   447→   447→    /** Content disposition */
+   448→   448→    disposition?: string;
+   449→   449→    /** Additional parameters for Content-Disposition */
+   450→   450→    dispositionParameters?: { [key: string]: string };
+   451→   451→    /** An array of child nodes if this is a multipart node */
+   452→   452→    childNodes?: MessageStructureObject[];
+   453→   453→    /** MD5 hash */
+   454→   454→    md5?: string;
+   455→   455→    /** Language */
+   456→   456→    language?: string[];
+   457→   457→    /** Location */
+   458→   458→    location?: string;
+   459→   459→    /** Description */
+   460→   460→    description?: string;
+   461→   461→    /** Line count */
+   462→   462→    lineCount?: number;
+   463→   463→}
+   464→   464→
+   465→   465→export interface FetchMessageObject {
+   466→   466→    /** Message sequence number. Always included in the response */
+   467→   467→    seq: number;
+   468→   468→    /** Message UID number. Always included in the response */
+   469→   469→    uid: number;
+   470→   470→    /** Message source for the requested byte range */
+   471→   471→    source?: Buffer;
+   472→   472→    /** Message Modseq number. Always included if the server supports CONDSTORE extension */
+   473→   473→    modseq?: bigint;
+   474→   474→    /** Unique email ID. Always included if server supports OBJECTID or X-GM-EXT-1 extensions */
+   475→   475→    emailId?: string;
+   476→   476→    /** Unique thread ID. Only present if server supports OBJECTID or X-GM-EXT-1 extension */
+   477→   477→    threadId?: string;
+   478→   478→    /** A Set of labels. Only present if server supports X-GM-EXT-1 extension */
+   479→   479→    labels?: Set<string>;
+   480→   480→    /** Message size */
+   481→   481→    size?: number;
+   482→   482→    /** A set of message flags */
+   483→   483→    flags?: Set<string>;
+   484→   484→    /** Flag color like "red", or "yellow". This value is derived from the flags Set */
+   485→   485→    flagColor?: string;
+   486→   486→    /** Message envelope */
+   487→   487→    envelope?: MessageEnvelopeObject;
+   488→   488→    /** Message body structure */
+   489→   489→    bodyStructure?: MessageStructureObject;
+   490→   490→    /** Message internal date */
+   491→   491→    internalDate?: Date | string;
+   492→   492→    /** A Map of message body parts where key is requested part identifier and value is a Buffer */
+   493→   493→    bodyParts?: Map<string, Buffer>;
+   494→   494→    /** Requested header lines as Buffer */
+   495→   495→    headers?: Buffer;
+   496→   496→    /** Account unique ID for this email */
+   497→   497→    id?: string;
+   498→   498→}
+   499→   499→
+   500→   500→export interface DownloadObject {
+   501→   501→    /** Content metadata */
+   502→   502→    meta: {
+   503→   503→        /** The fetch response size */
+   504→   504→        expectedSize: number;
+   505→   505→        /** Content-Type of the streamed file */
+   506→   506→        contentType: string;
+   507→   507→        /** Charset of the body part */
+   508→   508→        charset?: string;
+   509→   509→        /** Content-Disposition of the streamed file */
+   510→   510→        disposition?: string;
+   511→   511→        /** Filename of the streamed body part */
+   512→   512→        filename?: string;
+   513→   513→        /** Transfer encoding */
+   514→   514→        encoding?: string;
+   515→   515→        /** If content uses flowed formatting */
+   516→   516→        flowed?: boolean;
+   517→   517→        /** If flowed text uses delSp */
+   518→   518→        delSp?: boolean;
+   519→   519→    };
+   520→   520→    /** Streamed content */
+   521→   521→    content: Readable;
+   522→   522→}
+   523→   523→
+   524→   524→export interface AppendResponseObject {
+   525→   525→    /** Full mailbox path where the message was uploaded to */
+   526→   526→    destination: string;
+   527→   527→    /** Mailbox UIDVALIDITY if server has UIDPLUS extension enabled */
+   528→   528→    uidValidity?: bigint;
+   529→   529→    /** UID of the uploaded message if server has UIDPLUS extension enabled */
+   530→   530→    uid?: number;
+   531→   531→    /** Sequence number of the uploaded message if path is currently selected mailbox */
+   532→   532→    seq?: number;
+   533→   533→}
+   534→   534→
+   535→   535→export interface CopyResponseObject {
+   536→   536→    /** Path of source mailbox */
+   537→   537→    path: string;
+   538→   538→    /** Path of destination mailbox */
+   539→   539→    destination: string;
+   540→   540→    /** Destination mailbox UIDVALIDITY if server has UIDPLUS extension enabled */
+   541→   541→    uidValidity?: bigint;
+   542→   542→    /** Map of UID values where key is UID in source mailbox and value is the UID for the same message in destination mailbox */
+   543→   543→    uidMap?: Map<number, number>;
+   544→   544→}
+   545→   545→
+   546→   546→export interface FetchOptions {
+   547→   547→    /** If true then uses UID numbers instead of sequence numbers */
+   548→   548→    uid?: boolean;
+   549→   549→    /** If set then only messages with a higher modseq value are returned */
+   550→   550→    changedSince?: bigint;
+   551→   551→    /** If true then requests a binary response if the server supports this */
+   552→   552→    binary?: boolean;
+   553→   553→}
+   554→   554→
+   555→   555→export interface StoreOptions {
+   556→   556→    /** If true then uses UID numbers instead of sequence numbers */
+   557→   557→    uid?: boolean;
+   558→   558→    /** If set then only messages with a lower or equal modseq value are updated */
+   559→   559→    unchangedSince?: bigint;
+   560→   560→    /** If true then update Gmail labels instead of message flags */
+   561→   561→    useLabels?: boolean;
+   562→   562→    /** If true then does not emit 'flags' event */
+   563→   563→    silent?: boolean;
+   564→   564→}
+   565→   565→
+   566→   566→export interface MailboxOpenOptions {
+   567→   567→    /** If true then opens mailbox in read-only mode */
+   568→   568→    readOnly?: boolean;
+   569→   569→    /** Optional description for mailbox lock tracking */
+   570→   570→    description?: string;
+   571→   571→}
+   572→   572→
+   573→   573→export interface MailboxLockOptions extends MailboxOpenOptions {
+   574→   574→    /**
+   575→   575→     * Optional timeout in milliseconds to wait for the lock to be granted.
+   576→   576→     * If the lock cannot be acquired within this time, the promise rejects
+   577→   577→     * with an error whose `code` is `'LockTimeout'`. Defaults to no timeout.
+   578→   578→     */
+   579→   579→    acquireTimeout?: number;
+   580→   580→    /**
+   581→   581→     * Per-call override for the threshold after which a held lock triggers
+   582→   582→     * a warning log entry. Overrides the ImapFlow constructor option of the
+   583→   583→     * same name. Set to 0 or false to disable for this lock only.
+   584→   584→     */
+   585→   585→    maxLockHoldTime?: number | false;
+   586→   586→}
+   587→   587→
+   588→   588→export interface ExpungeEvent {
+   589→   589→    /** Mailbox path */
+   590→   590→    path: string;
+   591→   591→    /** Sequence number (if vanished is false) */
+   592→   592→    seq?: number;
+   593→   593→    /** UID number (if vanished is true or QRESYNC is enabled) */
+   594→   594→    uid?: number;
+   595→   595→    /** True if message was expunged using VANISHED response */
+   596→   596→    vanished: boolean;
+   597→   597→    /** True if VANISHED EARLIER response */
+   598→   598→    earlier?: boolean;
+   599→   599→}
+   600→   600→
+   601→   601→export interface ExistsEvent {
+   602→   602→    /** Mailbox path */
+   603→   603→    path: string;
+   604→   604→    /** Updated count of messages */
+   605→   605→    count: number;
+   606→   606→    /** Message count before this update */
+   607→   607→    prevCount: number;
+   608→   608→}
+   609→   609→
+   610→   610→export interface FlagsEvent {
+   611→   611→    /** Mailbox path */
+   612→   612→    path: string;
+   613→   613→    /** Sequence number of updated message */
+   614→   614→    seq: number;
+   615→   615→    /** UID number of updated message (if server provided this value) */
+   616→   616→    uid?: number;
+   617→   617→    /** Updated modseq number for the mailbox */
+   618→   618→    modseq?: bigint;
+   619→   619→    /** A set of all flags for the updated message */
+   620→   620→    flags: Set<string>;
+   621→   621→    /** Flag color if message is flagged */
+   622→   622→    flagColor?: string;
+   623→   623→}
+   624→   624→
+   625→   625→export interface LogEvent {
+   626→   626→    /** Log level */
+   627→   627→    level: 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
+   628→   628→    /** Timestamp */
+   629→   629→    t: number;
+   630→   630→    /** Connection ID */
+   631→   631→    cid: string;
+   632→   632→    /** Log order number */
+   633→   633→    lo: number;
+   634→   634→    /** Additional log data */
+   635→   635→    [key: string]: any;
+   636→   636→}
+   637→   637→
+   638→   638→export interface ResponseEvent {
+   639→   639→    /** Response type */
+   640→   640→    response: string;
+   641→   641→    /** Response code */
+   642→   642→    code?: string;
+   643→   643→}
+   644→   644→
+   645→   645→/** Result object returned by ESEARCH (RFC 4731) when returnOptions is specified */
+   646→   646→export interface ESearchResult {
+   647→   647→    /** Total number of matching messages */
+   648→   648→    count?: number;
+   649→   649→    /** Lowest matching UID */
+   650→   650→    min?: number;
+   651→   651→    /** Highest matching UID */
+   652→   652→    max?: number;
+   653→   653→    /** All matching UIDs as compact sequence-set string (e.g. "1,5:10,20") */
+   654→   654→    all?: string;
+   655→   655→    /** Paged subset (RFC 9394 PARTIAL) */
+   656→   656→    partial?: {
+   657→   657→        /** The requested range, e.g. "1:100" */
+   658→   658→        range: string;
+   659→   659→        /** Matching UIDs in that range as compact sequence-set */
+   660→   660→        messages: string;
+   661→   661→    };
+   662→   662→}
+   663→   663→
+   664→   664→export class AuthenticationFailure extends Error {
+   665→   665→    authenticationFailed: true;
+   666→   666→    serverResponseCode?: string;
+   667→   667→    response?: string;
+   668→   668→    oauthError?: any;
+   669→   669→}
+   670→   670→
+   671→   671→export class ImapFlow extends EventEmitter {
+   672→   672→    /** Current module version */
+   673→   673→    static version: string;
+   674→   674→
+   675→   675→    /** Instance ID for logs */
+   676→   676→    id: string;
+   677→   677→
+   678→   678→    /** Server identification info */
+   679→   679→    serverInfo: IdInfoObject | null;
+   680→   680→
+   681→   681→    /** Is the connection currently encrypted or not */
+   682→   682→    secureConnection: boolean;
+   683→   683→
+   684→   684→    /** Active IMAP capabilities */
+   685→   685→    capabilities: Map<string, boolean | number>;
+   686→   686→
+   687→   687→    /** Enabled capabilities */
+   688→   688→    enabled: Set<string>;
+   689→   689→
+   690→   690→    /** Is the connection currently usable or not */
+   691→   691→    usable: boolean;
+   692→   692→
+   693→   693→    /** Currently authenticated user */
+   694→   694→    authenticated: string | boolean;
+   695→   695→
+   696→   696→    /** Currently selected mailbox */
+   697→   697→    mailbox: MailboxObject | false;
+   698→   698→
+   699→   699→    /** Is current mailbox idling */
+   700→   700→    idling: boolean;
+   701→   701→
+   702→   702→    constructor(options: ImapFlowOptions);
+   703→   703→
+   704→   704→    /** Initiates a connection against IMAP server */
+   705→   705→    connect(): Promise<void>;
+   706→   706→
+   707→   707→    /** Graceful connection close by sending logout command to server */
+   708→   708→    logout(): Promise<void>;
+   709→   709→
+   710→   710→    /** Closes TCP connection without notifying the server */
+   711→   711→    close(): void;
+   712→   712→
+   713→   713→    /** Returns current quota */
+   714→   714→    getQuota(path?: string): Promise<QuotaResponse | false>;
+   715→   715→
+   716→   716→    /** Lists available mailboxes as an Array */
+   717→   717→    list(options?: ListOptions): Promise<ListResponse[]>;
+   718→   718→
+   719→   719→    /** Lists available mailboxes as a tree structured object */
+   720→   720→    listTree(options?: ListOptions): Promise<ListTreeResponse>;
+   721→   721→
+   722→   722→    /** Performs a no-op call against server */
+   723→   723→    noop(): Promise<void>;
+   724→   724→
+   725→   725→    /** Creates a new mailbox folder */
+   726→   726→    mailboxCreate(path: string | string[]): Promise<MailboxCreateResponse>;
+   727→   727→
+   728→   728→    /** Renames a mailbox */
+   729→   729→    mailboxRename(path: string | string[], newPath: string | string[]): Promise<MailboxRenameResponse>;
+   730→   730→
+   731→   731→    /** Deletes a mailbox */
+   732→   732→    mailboxDelete(path: string | string[]): Promise<MailboxDeleteResponse>;
+   733→   733→
+   734→   734→    /** Subscribes to a mailbox */
+   735→   735→    mailboxSubscribe(path: string | string[]): Promise<boolean>;
+   736→   736→
+   737→   737→    /** Unsubscribes from a mailbox */
+   738→   738→    mailboxUnsubscribe(path: string | string[]): Promise<boolean>;
+   739→   739→
+   740→   740→    /** Opens a mailbox to access messages */
+   741→   741→    mailboxOpen(path: string | string[], options?: MailboxOpenOptions): Promise<MailboxObject>;
+   742→   742→
+   743→   743→    /** Closes a previously opened mailbox */
+   744→   744→    mailboxClose(): Promise<boolean>;
+   745→   745→
+   746→   746→    /** Requests the status of the indicated mailbox */
+   747→   747→    status(
+   748→   748→        path: string,
+   749→   749→        query: {
+   750→   750→            messages?: boolean;
+   751→   751→            recent?: boolean;
+   752→   752→            uidNext?: boolean;
+   753→   753→            uidValidity?: boolean;
+   754→   754→            unseen?: boolean;
+   755→   755→            highestModseq?: boolean;
+   756→   756→        }
+   757→   757→    ): Promise<StatusObject>;
+   758→   758→
+   759→   759→    /** Starts listening for new or deleted messages from the currently opened mailbox */
+   760→   760→    idle(): Promise<boolean>;
+   761→   761→
+   762→   762→    /** Sets flags for a message or message range */
+   763→   763→    messageFlagsSet(range: SequenceString | number[] | SearchObject, flags: string[], options?: StoreOptions): Promise<boolean>;
+   764→   764→
+   765→   765→    /** Adds flags for a message or message range */
+   766→   766→    messageFlagsAdd(range: SequenceString | number[] | SearchObject, flags: string[], options?: StoreOptions): Promise<boolean>;
+   767→   767→
+   768→   768→    /** Remove specific flags from a message or message range */
+   769→   769→    messageFlagsRemove(range: SequenceString | number[] | SearchObject, flags: string[], options?: StoreOptions): Promise<boolean>;
+   770→   770→
+   771→   771→    /** Sets a colored flag for an email */
+   772→   772→    setFlagColor(range: SequenceString | number[] | SearchObject, color: string, options?: StoreOptions): Promise<boolean>;
+   773→   773→
+   774→   774→    /** Delete messages from the currently opened mailbox */
+   775→   775→    messageDelete(range: SequenceString | number[] | SearchObject, options?: { uid?: boolean }): Promise<boolean>;
+   776→   776→
+   777→   777→    /** Appends a new message to a mailbox */
+   778→   778→    append(path: string, content: string | Buffer, flags?: string[], idate?: Date | string): Promise<AppendResponseObject | false>;
+   779→   779→
+   780→   780→    /** Copies messages from current mailbox to destination mailbox */
+   781→   781→    messageCopy(range: SequenceString | number[] | SearchObject, destination: string, options?: { uid?: boolean }): Promise<CopyResponseObject | false>;
+   782→   782→
+   783→   783→    /** Moves messages from current mailbox to destination mailbox */
+   784→   784→    messageMove(range: SequenceString | number[] | SearchObject, destination: string, options?: { uid?: boolean }): Promise<CopyResponseObject | false>;
+   785→   785→
+   786→   786→    /** Search messages from the currently opened mailbox — returns number[] (backward-compatible) */
+   787→   787→    search(query: SearchObject, options?: { uid?: boolean }): Promise<number[] | false>;
+   788→   788→    /** Search messages with ESEARCH RETURN options — returns ESearchResult */
+   789→   789→    search(
+   790→   790→        query: SearchObject,
+   791→   791→        options: {
+   792→   792→            uid?: boolean;
+   793→   793→            returnOptions: Array<'MIN' | 'MAX' | 'COUNT' | 'ALL' | { partial: string }>;
+   794→   794→        }
+   795→   795→    ): Promise<ESearchResult | number[] | false>;
+   796→   796→
+   797→   797→    /** Fetch messages from the currently opened mailbox */
+   798→   798→    fetch(range: SequenceString | number[] | SearchObject, query: FetchQueryObject, options?: FetchOptions): AsyncIterableIterator<FetchMessageObject>;
+   799→   799→
+   800→   800→    /** Fetch all messages from the currently opened mailbox */
+   801→   801→    fetchAll(range: SequenceString | number[] | SearchObject, query: FetchQueryObject, options?: FetchOptions): Promise<FetchMessageObject[]>;
+   802→   802→
+   803→   803→    /** Fetch a single message from the currently opened mailbox */
+   804→   804→    fetchOne(seq: SequenceString, query: FetchQueryObject, options?: FetchOptions): Promise<FetchMessageObject | false>;
+   805→   805→
+   806→   806→    /** Download either full rfc822 formatted message or a specific bodystructure part as a Stream */
+   807→   807→    download(
+   808→   808→        range: SequenceString,
+   809→   809→        part?: string,
+   810→   810→        options?: {
+   811→   811→            uid?: boolean;
+   812→   812→            maxBytes?: number;
+   813→   813→            chunkSize?: number;
+   814→   814→        }
+   815→   815→    ): Promise<DownloadObject>;
+   816→   816→
+   817→   817→    /** Fetch multiple attachments as Buffer values */
+   818→   818→    downloadMany(
+   819→   819→        range: SequenceString,
+   820→   820→        parts: string[],
+   821→   821→        options?: { uid?: boolean }
+   822→   822→    ): Promise<{
+   823→   823→        [part: string]: {
+   824→   824→            meta: {
+   825→   825→                contentType?: string;
+   826→   826→                charset?: string;
+   827→   827→                disposition?: string;
+   828→   828→                filename?: string;
+   829→   829→                encoding?: string;
+   830→   830→            };
+   831→   831→            content: Buffer | null;
+   832→   832→        };
+   833→   833→    }>;
+   834→   834→
+   835→   835→    /** Opens a mailbox if not already open and returns a lock */
+   836→   836→    getMailboxLock(path: string | string[], options?: MailboxLockOptions): Promise<MailboxLockObject>;
+   837→   837→
+   838→   838→    /** Returns byte counters for the current connection, optionally resets them */
+   839→   839→    stats(reset?: boolean): { sent: number; received: number };
+   840→   840→
+   841→   841→    /** Detaches sockets from the IMAP pipeline, returns read and write sockets */
+   842→   842→    unbind(): { readSocket: any; writeSocket: any };
+   843→   843→
+   844→   844→    /** Connection close event */
+   845→   845→    on(event: 'close', listener: () => void): this;
+   846→   846→
+   847→   847→    /** Error event */
+   848→   848→    on(event: 'error', listener: (error: Error) => void): this;
+   849→   849→
+   850→   850→    /** Message count in currently opened mailbox changed */
+   851→   851→    on(event: 'exists', listener: (data: ExistsEvent) => void): this;
+   852→   852→
+   853→   853→    /** Deleted message sequence number in currently opened mailbox */
+   854→   854→    on(event: 'expunge', listener: (data: ExpungeEvent) => void): this;
+   855→   855→
+   856→   856→    /** Flags were updated for a message */
+   857→   857→    on(event: 'flags', listener: (data: FlagsEvent) => void): this;
+   858→   858→
+   859→   859→    /** Mailbox was opened */
+   860→   860→    on(event: 'mailboxOpen', listener: (mailbox: MailboxObject) => void): this;
+   861→   861→
+   862→   862→    /** Mailbox was closed */
+   863→   863→    on(event: 'mailboxClose', listener: (mailbox: MailboxObject) => void): this;
+   864→   864→
+   865→   865→    /** Log event if emitLogs=true */
+   866→   866→    on(event: 'log', listener: (entry: LogEvent) => void): this;
+   867→   867→
+   868→   868→    /** Response event */
+   869→   869→    on(event: 'response', listener: (response: ResponseEvent) => void): this;
+   870→   870→}
+   871→   871→
