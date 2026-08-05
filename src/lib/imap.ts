@@ -261,11 +261,90 @@ function decodeMimeWord(word: string): string {
 }
 
 /**
- * Decode a buffer with fallback encodings (like Python version)
- * Handles: unknown-8bit, x-unknown, empty charset
+ * Post-process decoded content: if it still looks QP-encoded, decode it.
+ * This is a safety net for cases where ImapFlow and bodyStructure
+ * both fail to indicate the transfer encoding.
  */
-function decodeBuffer(buf: Buffer, suggestedCharset?: string): string {
-  // Normalize and filter bad charset names (matching Python's logic)
+function ensureNotQuotedPrintable(content: string): string {
+  if (looksLikeQuotedPrintable(content)) {
+    try {
+      const qpBuf = decodeQuotedPrintable(content);
+      // Try to decode as UTF-8 first, then latin-1
+      try {
+        const decoded = qpBuf.toString('utf-8');
+        if (!decoded.includes('\ufffd')) return decoded;
+      } catch { /* not valid utf-8 */ }
+      return qpBuf.toString('latin-1');
+    } catch {
+      // If QP decode fails, return original
+    }
+  }
+  return content;
+}
+
+/**
+ * Decode a Quoted-Printable encoded string to a Buffer of raw bytes.
+ * Handles soft line breaks (=\r\n) and hex-encoded bytes (=XX).
+ */
+function decodeQuotedPrintable(input: string | Buffer): Buffer {
+  const str = typeof input === 'string' ? input : input.toString('binary');
+  const bytes: number[] = [];
+  let i = 0;
+  while (i < str.length) {
+    if (str[i] === '=' && i + 1 < str.length) {
+      // Soft line break: =\r\n or =\n → skip
+      if (str[i + 1] === '\r' && i + 2 < str.length && str[i + 2] === '\n') {
+        i += 3;
+        continue;
+      }
+      if (str[i + 1] === '\n') {
+        i += 2;
+        continue;
+      }
+      // Hex-encoded byte: =XX
+      if (i + 2 < str.length && /^[0-9A-Fa-f]{2}$/.test(str.substring(i + 1, i + 3))) {
+        bytes.push(parseInt(str.substring(i + 1, i + 3), 16));
+        i += 3;
+        continue;
+      }
+    }
+    // Regular character (take charCode for binary safety)
+    bytes.push(str.charCodeAt(i) & 0xFF);
+    i++;
+  }
+  return Buffer.from(bytes);
+}
+
+/**
+ * Check if content appears to still be Quoted-Printable encoded.
+ * Looks for patterns like =XX hex sequences that are not HTML entities.
+ */
+function looksLikeQuotedPrintable(content: string): boolean {
+  // Count QP-encoded sequences (e.g. =C3=B1) excluding valid HTML entities (e.g. &amp;)
+  const qpMatches = content.match(/=[0-9A-Fa-f]{2}/g);
+  if (!qpMatches) return false;
+  // If we find 3+ QP sequences, it's almost certainly still QP-encoded
+  return qpMatches.length >= 3;
+}
+
+/**
+ * Decode a buffer with fallback encodings (like Python version)
+ * Handles: unknown-8bit, x-unknown, empty charset, and quoted-printable
+ */
+function decodeBuffer(buf: Buffer, suggestedCharset?: string, transferEncoding?: string): string {
+  // Step 1: Decode transfer encoding if needed
+  let decodedBuf = buf;
+  const encLower = (transferEncoding || '').toLowerCase();
+  if (encLower === 'quoted-printable') {
+    // Check if the buffer still contains QP-encoded content (ImapFlow usually decodes it,
+    // but some servers/parts slip through undecoded)
+    const asStr = buf.toString('binary');
+    if (looksLikeQuotedPrintable(asStr)) {
+      decodedBuf = decodeQuotedPrintable(asStr);
+    }
+  }
+
+  // Step 2: Normalize and filter bad charset names (matching Python's logic)
   let normalizedCharset = (suggestedCharset || '').trim().toLowerCase();
   if (['unknown-8bit', 'x-unknown', 'unknown', ''].includes(normalizedCharset)) {
     normalizedCharset = '';
@@ -280,7 +359,7 @@ function decodeBuffer(buf: Buffer, suggestedCharset?: string): string {
 
   for (const enc of uniqueEncodings) {
     try {
-      const decoded = buf.toString(enc as BufferEncoding);
+      const decoded = decodedBuf.toString(enc as BufferEncoding);
       // cp1252 is our last resort, always accept it
       if (!decoded.includes('\ufffd') || enc === 'cp1252') {
         return decoded;
@@ -289,7 +368,7 @@ function decodeBuffer(buf: Buffer, suggestedCharset?: string): string {
       continue;
     }
   }
-  return buf.toString('latin-1');
+  return decodedBuf.toString('latin-1');
 }
 
 /**
@@ -843,7 +922,7 @@ export async function fetchEmailByUid(
             const htmlPartInfo = walkBodyStructure(msg.bodyStructure).find(
               (p) => p.partNo === htmlPart
             );
-            html = decodeBuffer(buf, htmlPartInfo?.charset);
+            html = ensureNotQuotedPrintable(decodeBuffer(buf, htmlPartInfo?.charset, htmlPartInfo?.encoding));
           }
 
           if (textPart && detailMsg.bodyParts.has(textPart)) {
@@ -851,7 +930,7 @@ export async function fetchEmailByUid(
             const textPartInfo = walkBodyStructure(msg.bodyStructure).find(
               (p) => p.partNo === textPart
             );
-            text = decodeBuffer(buf, textPartInfo?.charset);
+            text = ensureNotQuotedPrintable(decodeBuffer(buf, textPartInfo?.charset, textPartInfo?.encoding));
           }
         }
       }
