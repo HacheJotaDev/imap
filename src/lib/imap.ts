@@ -482,7 +482,7 @@ const CONNECT_TIMEOUT = 15_000; // 15 seconds
 /**
  * Create an ImapFlow client instance for a specific server
  */
-function createClientForServer(email: string, password: string, host: string, port?: number): ImapFlow {
+function createClientForServer(email: string, password: string, host: string, port?: number, tls?: { rejectUnauthorized?: boolean }): ImapFlow {
   const isProtonBridge = host === '127.0.0.1';
 
   return new ImapFlow({
@@ -496,6 +496,7 @@ function createClientForServer(email: string, password: string, host: string, po
     logger: false,
     connectTimeout: CONNECT_TIMEOUT,
     greetingTimeout: CONNECT_TIMEOUT,
+    tls: tls?.rejectUnauthorized === false ? { rejectUnauthorized: false } : undefined,
   });
 }
 
@@ -518,6 +519,7 @@ export async function connectAndAuthenticate(
     const known = Object.entries(KNOWN_IMAP_SERVERS).find(([, v]) => v.host === host);
     const port = known?.[1]?.port;
 
+    // First attempt: strict TLS
     const client = createClientForServer(email, password, host, port);
 
     try {
@@ -531,8 +533,31 @@ export async function connectAndAuthenticate(
         },
       };
     } catch (err) {
-      lastError = err instanceof Error ? err : new Error(String(err));
+      const errMsg = err instanceof Error ? err.message : String(err);
+      lastError = err instanceof Error ? err : new Error(errMsg);
       try { await client.logout(); } catch { /* ignore */ }
+
+      // If it's a certificate error, retry with relaxed TLS
+      // This handles shared hosting (OVH, etc.) where the cert doesn't match the IMAP hostname
+      const isCertError = /certificate|CERT_ALTNAME_INVALID|Hostname.*does not match|self.signed/i.test(errMsg);
+      if (isCertError) {
+        const relaxedClient = createClientForServer(email, password, host, port, { rejectUnauthorized: false });
+        try {
+          await relaxedClient.connect();
+          return {
+            client: relaxedClient,
+            info: {
+              server: host,
+              type: resolution.type,
+              tried,
+            },
+          };
+        } catch (relaxedErr) {
+          lastError = relaxedErr instanceof Error ? relaxedErr : new Error(String(relaxedErr));
+          try { await relaxedClient.logout(); } catch { /* ignore */ }
+        }
+      }
+
       continue;
     }
   }
