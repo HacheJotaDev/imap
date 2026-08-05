@@ -373,7 +373,9 @@ export function EmailViewer() {
               Date
             </span>
             <span className="text-sm text-foreground/70">
-              {format(new Date(email.date), "EEEE, MMMM d, yyyy 'at' h:mm a")}
+              {email.date && !isNaN(new Date(email.date).getTime())
+                ? format(new Date(email.date), "EEEE, MMMM d, yyyy 'at' h:mm a")
+                : 'Unknown date'}
             </span>
           </div>
 

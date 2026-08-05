@@ -213,9 +213,11 @@ export function EmailList() {
                           {email.from || email.fromEmail}
                         </span>
                         <span className="text-[10px] text-muted-foreground whitespace-nowrap shrink-0">
-                          {formatDistanceToNow(new Date(email.date), {
-                            addSuffix: false,
-                          })}
+                          {email.date && !isNaN(new Date(email.date).getTime())
+                            ? formatDistanceToNow(new Date(email.date), {
+                                addSuffix: false,
+                              })
+                            : ''}
                         </span>
                       </div>
 

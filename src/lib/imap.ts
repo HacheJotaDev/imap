@@ -650,7 +650,13 @@ function toEmailSummary(msg: FetchMessageObject): EmailSummary {
   const fromName = fromObj?.name ? decodeMimeHeader(fromObj.name) : '';
   const fromEmail = fromObj?.address || '';
   const subject = msg.envelope?.subject ? decodeMimeHeader(msg.envelope.subject) : '(No Subject)';
-  const date = msg.envelope?.date ? new Date(msg.envelope.date).toISOString() : '';
+  let date = '';
+  if (msg.envelope?.date) {
+    const parsed = new Date(msg.envelope.date);
+    if (!isNaN(parsed.getTime())) {
+      date = parsed.toISOString();
+    }
+  }
   const flags = msg.flags ? Array.from(msg.flags) : [];
   const hasAttachments = msg.bodyStructure ? hasAttachmentInStructure(msg.bodyStructure) : false;
 
